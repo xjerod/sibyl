@@ -19,12 +19,13 @@ sibyl brief <goal> [options]
 
 ## Options
 
-| Option      | Short | Default | Description                                    |
-| ----------- | ----- | ------- | ---------------------------------------------- |
-| `--intent`  | `-i`  | `build` | Agent intent (see [`context`](./context.md))   |
-| `--project` | `-p`  | (auto)  | Project ID                                     |
-| `--all`     | `-a`  | false   | Use all accessible projects                    |
-| `--budget`  |       | 1500    | Token budget for the rendered brief (100-8000) |
+| Option          | Short | Default | Description                                    |
+| --------------- | ----- | ------- | ---------------------------------------------- |
+| `--intent`      | `-i`  | `build` | Agent intent (see [`context`](./context.md))   |
+| `--project`     | `-p`  | (auto)  | Project ID                                     |
+| `--all`         | `-a`  | false   | Use all accessible projects                    |
+| `--budget`      |       | 1500    | Token budget for the rendered brief (100-8000) |
+| `--diagnostics` |       | false   | Write structured timing diagnostics to stderr  |
 
 ## Examples
 
@@ -38,6 +39,16 @@ sibyl brief "auth token refresh fails intermittently" --intent debug --budget 80
 # Inject straight into a subagent prompt
 PACK=$(sibyl brief "wire up OAuth2")
 ```
+
+To inspect local resolution, API attempts, rendering, total elapsed time, and request IDs without
+changing the brief on stdout:
+
+```bash
+sibyl brief "wire up OAuth2" --diagnostics
+```
+
+Diagnostics use the same schema-v1 stderr document as
+[structured context diagnostics](./context.md#structured-diagnostics).
 
 ## Notes
 

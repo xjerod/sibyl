@@ -1,10 +1,49 @@
 """MCP server construction and resource registration."""
 
+from contextlib import suppress
+from typing import Any
+
 from mcp.server import MCPServer
+from mcp.server.mcpserver import Context
+from mcp_types import CallToolResult, InputRequiredResult
 
 import sibyl.mcp_tools.context as mcp_context
 from sibyl.config import settings
+from sibyl.context_telemetry import (
+    bind_context_telemetry,
+    classify_context_exception,
+    telemetry_from_scope,
+)
 from sibyl.mcp_tools.registration import register_tools
+
+
+class TelemetryMCPServer(MCPServer):
+    """Bind HTTP request telemetry around SDK-dispatched tool calls."""
+
+    async def call_tool(
+        self,
+        name: str,
+        arguments: dict[str, Any],
+        context: Context | None = None,
+    ) -> CallToolResult | InputRequiredResult:
+        request = None
+        if context is not None:
+            with suppress(ValueError):
+                request = context.request_context.request
+        telemetry = telemetry_from_scope(request.scope) if request is not None else None
+        if telemetry is not None:
+            telemetry.activate_mcp_tool(name, arguments)
+        with bind_context_telemetry(telemetry):
+            try:
+                result = await super().call_tool(name, arguments, context)
+            except BaseException as exc:
+                if telemetry is not None:
+                    telemetry.begin_response(status=classify_context_exception(exc))
+                raise
+            if telemetry is not None:
+                failed = isinstance(result, CallToolResult) and result.is_error
+                telemetry.begin_response(status="error" if failed else "ok")
+            return result
 
 
 def create_mcp_server() -> MCPServer:
@@ -46,7 +85,7 @@ def create_mcp_server() -> MCPServer:
         # and a token_verifier at the same time. Our OAuth provider implements
         # access token validation via `load_access_token()`, so we rely on it.
 
-    mcp = MCPServer(
+    mcp = TelemetryMCPServer(
         settings.server_name,
         auth=auth_settings,
         auth_server_provider=auth_server_provider,

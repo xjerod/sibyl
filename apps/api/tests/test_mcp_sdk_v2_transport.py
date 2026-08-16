@@ -12,8 +12,10 @@ from mcp.server.auth.provider import AccessToken
 from pydantic import SecretStr
 
 from sibyl.config import settings
+from sibyl.context_telemetry import ContextTelemetryMiddleware
 from sibyl.main import create_combined_app, mcp_http_app
 from sibyl.server import create_mcp_server
+from sibyl_core.observability import telemetry_registry
 
 
 @pytest.mark.asyncio
@@ -146,6 +148,8 @@ async def test_streamable_http_auth_uses_the_oauth_provider(
 async def test_streamable_http_auth_rejects_missing_invalid_and_unscoped_tokens(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    telemetry_registry().reset()
+
     async def load_access_token(_provider: object, token: str) -> AccessToken | None:
         if token == "unscoped-token":
             return AccessToken(token=token, client_id="client-test", scopes=["api:read"])
@@ -157,7 +161,10 @@ async def test_streamable_http_auth_rejects_missing_invalid_and_unscoped_tokens(
         load_access_token,
     )
     mcp = create_mcp_server()
-    app = mcp_http_app(mcp, "127.0.0.1", 3334)
+    app = ContextTelemetryMiddleware(
+        mcp_http_app(mcp, "127.0.0.1", 3334),
+        surface="mcp",
+    )
     request = {
         "jsonrpc": "2.0",
         "id": 1,
@@ -191,6 +198,7 @@ async def test_streamable_http_auth_rejects_missing_invalid_and_unscoped_tokens(
     assert missing.status_code == 401
     assert invalid.status_code == 401
     assert unscoped.status_code == 403
+    assert "sibyl_mcp_tool_calls_total" not in telemetry_registry().prometheus_text()
 
 
 class _RoundRobin(httpx2.AsyncBaseTransport):

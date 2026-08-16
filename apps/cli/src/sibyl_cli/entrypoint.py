@@ -3,9 +3,17 @@
 from __future__ import annotations
 
 import sys
+import time
 
 _QUICK_CONTEXT_FLAGS = {"--quick", "--validate"}
-_QUICK_CONTEXT_ALLOWED_ARGS = {"context", "--quick", "--validate", "--json", "-j"}
+_QUICK_CONTEXT_ALLOWED_ARGS = {
+    "context",
+    "--quick",
+    "--validate",
+    "--json",
+    "-j",
+    "--diagnostics",
+}
 
 
 def _is_quick_context_invocation(argv: list[str]) -> bool:
@@ -18,16 +26,25 @@ def _is_quick_context_invocation(argv: list[str]) -> bool:
 
 
 def main() -> None:
-    # The notice lives at the console-script boundary because the fast path
-    # below never reaches sibyl_cli.main, and agent hooks take that path.
+    started_at = time.perf_counter()
     from sibyl_cli.common import notify_pending_writes
+    from sibyl_cli.diagnostics import (
+        diagnostic_stage,
+        diagnostics_session,
+        set_entrypoint_started_at,
+    )
 
+    set_entrypoint_started_at(started_at)
     try:
         if _is_quick_context_invocation(sys.argv):
             from sibyl_cli.context_quick import quick_context_payload, render_quick_context
 
             json_out = "--json" in sys.argv or "-j" in sys.argv
-            render_quick_context(quick_context_payload(), json_out=json_out)
+            with diagnostics_session("context.quick", enabled="--diagnostics" in sys.argv):
+                with diagnostic_stage("local_resolution", "quick_context"):
+                    payload = quick_context_payload()
+                with diagnostic_stage("render", "json" if json_out else "table"):
+                    render_quick_context(payload, json_out=json_out)
             return
 
         from sibyl_cli.main import main as cli_main

@@ -273,6 +273,41 @@ Captured surfaces:
 - WebSocket connection and broadcast activity
 - Process uptime, RSS, max RSS, and active thread count
 
+#### MCP and context latency
+
+The MCP transport and both context-pack surfaces expose these Prometheus families:
+
+| Metric                            | Labels                                   | Meaning                                                                                                |
+| --------------------------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `sibyl_mcp_tool_calls_total`      | `tool`, `status`                         | Completed authenticated MCP tool calls                                                                 |
+| `sibyl_mcp_tool_duration_ms`      | `tool`, `status`, `quantile`             | Full transport duration from request receipt through the final response body                           |
+| `sibyl_mcp_tool_in_flight`        | `tool`                                   | Authenticated SDK tool calls that have not finished their transport response                            |
+| `sibyl_context_stage_duration_ms` | `surface`, `stage`, `status`, `quantile` | Context time split across authorization, compilation, rendering, audit, and response delivery          |
+| `sibyl_context_payload_bytes`     | `surface`, `layer`, `quantile`           | Compact UTF-8 size of successfully delivered logical context payloads                                  |
+| `sibyl_context_result_items`      | `surface`, `layer`, `quantile`           | Item count in successfully delivered context payloads                                                  |
+
+Each latency, size, and item summary also exports `_count` and `_sum`. Label values are fixed:
+
+- `status`: `ok`, `error`, `cancelled`, `timeout`
+- `surface`: `rest`, `mcp`
+- `stage`: `authorization`, `compile`, `render`, `audit`, `response`
+- `layer`: `wake`, `recall`, `deep_search`
+- `tool`: the 13 registered MCP tool names, plus `unknown` for an authenticated unregistered tool
+
+Authentication-rejected MCP POSTs and non-tool protocol messages do not increment tool metrics.
+Goals, project IDs, user IDs, request IDs, session IDs, arguments, and error messages are never
+metric labels. The existing `sibyl_memory_operation_duration_ms{operation="context_pack"}` REST
+summary now also ends after the final response body, so its timing boundary matches transport
+delivery.
+
+Example p95 queries:
+
+```promql
+sibyl_mcp_tool_duration_ms{tool="context",quantile="0.95"}
+sibyl_context_stage_duration_ms{surface="mcp",stage="compile",quantile="0.95"}
+sibyl_context_payload_bytes{surface="rest",layer="deep_search",quantile="0.95"}
+```
+
 ### Project Metrics
 
 ```

@@ -35,6 +35,27 @@ _NON_ERROR_STATUSES = {
     "sync",
     "valid",
 }
+MCP_TOOL_NAMES = frozenset(
+    {
+        "add",
+        "context",
+        "explore",
+        "expand_neighbors",
+        "fetch_slice",
+        "logs",
+        "manage",
+        "reflect",
+        "remember",
+        "search",
+        "synthesis_draft",
+        "synthesis_plan",
+        "synthesis_verify",
+    }
+)
+CONTEXT_OUTCOMES = frozenset({"ok", "error", "cancelled", "timeout"})
+CONTEXT_SURFACES = frozenset({"rest", "mcp"})
+CONTEXT_STAGES = frozenset({"authorization", "compile", "render", "audit", "response"})
+CONTEXT_LAYERS = frozenset({"wake", "recall", "deep_search"})
 
 
 @dataclass(slots=True)
@@ -133,6 +154,23 @@ class TelemetryRegistry:
         key = (_metric_name(name), _label_tuple(labels))
         with self._lock:
             self._gauges[key] = float(value)
+
+    def adjust_gauge(
+        self,
+        name: str,
+        delta: float,
+        labels: Mapping[str, object] | None = None,
+        *,
+        minimum: float | None = None,
+    ) -> float:
+        """Atomically adjust a gauge and return its new value."""
+        key = (_metric_name(name), _label_tuple(labels))
+        with self._lock:
+            value = self._gauges.get(key, 0.0) + float(delta)
+            if minimum is not None:
+                value = max(float(minimum), value)
+            self._gauges[key] = value
+            return value
 
     def observe(
         self,
@@ -264,6 +302,59 @@ class TelemetryRegistry:
         if result_count is not None:
             self.observe("sibyl_memory_operation_results", result_count, labels=labels)
         self.record_event("memory", status=status, duration_ms=duration_ms, labels=labels)
+
+    def adjust_mcp_tool_in_flight(self, *, tool: str, delta: int) -> float:
+        """Adjust the bounded per-tool in-flight gauge."""
+        return self.adjust_gauge(
+            "sibyl_mcp_tool_in_flight",
+            delta,
+            labels={"tool": _bounded_value(tool, MCP_TOOL_NAMES, fallback="unknown")},
+            minimum=0,
+        )
+
+    def record_mcp_tool_call(self, *, tool: str, status: str, duration_ms: float) -> None:
+        """Record a completed MCP tool transport boundary."""
+        labels = {
+            "tool": _bounded_value(tool, MCP_TOOL_NAMES, fallback="unknown"),
+            "status": _bounded_value(status, CONTEXT_OUTCOMES, fallback="error"),
+        }
+        self.increment("sibyl_mcp_tool_calls_total", labels=labels)
+        self.observe("sibyl_mcp_tool_duration_ms", duration_ms, labels=labels)
+        self.record_event(
+            "mcp_tool", status=labels["status"], duration_ms=duration_ms, labels=labels
+        )
+
+    def record_context_stage(
+        self,
+        *,
+        surface: str,
+        stage: str,
+        status: str,
+        duration_ms: float,
+    ) -> None:
+        """Record one bounded context request stage."""
+        labels = {
+            "surface": _bounded_value(surface, CONTEXT_SURFACES, fallback="mcp"),
+            "stage": _bounded_value(stage, CONTEXT_STAGES, fallback="response"),
+            "status": _bounded_value(status, CONTEXT_OUTCOMES, fallback="error"),
+        }
+        self.observe("sibyl_context_stage_duration_ms", duration_ms, labels=labels)
+
+    def record_context_payload(
+        self,
+        *,
+        surface: str,
+        layer: str,
+        payload_bytes: int,
+        result_items: int,
+    ) -> None:
+        """Record a successfully delivered logical context payload."""
+        labels = {
+            "surface": _bounded_value(surface, CONTEXT_SURFACES, fallback="mcp"),
+            "layer": _bounded_value(layer, CONTEXT_LAYERS, fallback="recall"),
+        }
+        self.observe("sibyl_context_payload_bytes", max(0, payload_bytes), labels=labels)
+        self.observe("sibyl_context_result_items", max(0, result_items), labels=labels)
 
     def record_search_operation(
         self,
@@ -554,6 +645,11 @@ def process_snapshot(uptime_seconds: float) -> dict[str, float]:
 
 def _metric_name(name: str) -> str:
     return _METRIC_PATTERN.sub("_", name).strip("_") or "sibyl_metric"
+
+
+def _bounded_value(value: object, allowed: frozenset[str], *, fallback: str) -> str:
+    normalized = str(value).strip().lower()
+    return normalized if normalized in allowed else fallback
 
 
 def _label_tuple(labels: Mapping[str, object] | None) -> tuple[tuple[str, str], ...]:

@@ -9,6 +9,7 @@ from mcp.server import MCPServer
 import sibyl.mcp_tools.context as mcp_context
 import sibyl.mcp_tools.policy as mcp_policy
 from sibyl.api.context_audit import log_context_pack_audit
+from sibyl.context_telemetry import current_context_telemetry
 from sibyl.mcp_tools import serialization
 from sibyl.services.recall_limits import (
     RecallConcurrencyLimitExceededError,
@@ -76,6 +77,9 @@ async def compile_context_pack(
         )
     if ctx.user_id is None:
         raise ValueError("User context required for recall.")
+    telemetry = current_context_telemetry()
+    if telemetry is not None:
+        telemetry.transition("compile")
     try:
         async with recall_concurrency_slot(
             organization_id=ctx.org_id,
@@ -104,10 +108,14 @@ async def compile_context_pack(
             )
     except RecallConcurrencyLimitExceededError as exc:
         raise ValueError("recall_concurrency_limit_exceeded") from exc
+    if telemetry is not None:
+        telemetry.transition("render")
     payload = context_pack_to_dict(pack)
     rendered = render_context_pack(pack, token_budget=markdown_token_budget)
     payload["markdown"] = rendered.markdown
     payload["render_receipt"] = asdict(rendered.receipt)
+    if telemetry is not None:
+        telemetry.transition("audit")
     await log_context_pack_audit(
         user_id=ctx.user_id,
         organization_id=ctx.org_id,
@@ -120,6 +128,9 @@ async def compile_context_pack(
         include_related=include_related,
         related_limit=related_limit,
     )
+    if telemetry is not None:
+        telemetry.set_payload(payload, layer=layer, result_items=pack.total_items)
+        telemetry.begin_response()
     return payload
 
 

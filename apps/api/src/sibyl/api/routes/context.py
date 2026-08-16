@@ -27,6 +27,7 @@ from sibyl.auth.authorization import ProjectAuthorizationError, verify_entity_pr
 from sibyl.auth.context import AuthContext
 from sibyl.auth.dependencies import get_auth_context, get_current_organization, require_org_role
 from sibyl.auth.errors import ProjectAccessDeniedError
+from sibyl.context_telemetry import classify_context_exception, telemetry_from_scope
 from sibyl.persistence.auth_runtime import list_accessible_project_graph_ids
 from sibyl_core.ai.operational_distillation import OPERATIONAL_NOTE_CATEGORY
 from sibyl_core.auth import AuthOrganization, OrganizationRole, ProjectRole
@@ -527,7 +528,7 @@ async def context_pack(
     ctx: AuthContext = Depends(get_auth_context),
 ) -> ContextPackResponse:
     """Compile a structured context pack for an agent goal."""
-    started_at = time.perf_counter()
+    telemetry = telemetry_from_scope(getattr(http_request, "scope", {}))
     try:
         from sibyl_core.tools.context import (
             compile_context,
@@ -539,6 +540,9 @@ async def context_pack(
             ctx=ctx,
             project=request.project,
         )
+        if telemetry is not None:
+            telemetry.transition("compile")
+
         retrieval_goal = normalize_retrieval_question(request.goal)
         _reject_machine_knobs_under_the_arm(request)
 
@@ -581,6 +585,8 @@ async def context_pack(
                 accessible_projects=accessible_projects,
                 compile_pack=compile_pack,
             )
+        if telemetry is not None:
+            telemetry.transition("render")
         payload = context_pack_to_dict(pack)
         rendered = render_context_pack(
             pack,
@@ -591,6 +597,8 @@ async def context_pack(
         payload["render_receipt"] = rendered.receipt
         payload["evidence"] = evidence_response
         response = ContextPackResponse.model_validate(payload)
+        if telemetry is not None:
+            telemetry.transition("audit")
         await log_context_pack_audit(
             user_id=ctx.user_id,
             organization_id=str(org.id),
@@ -604,20 +612,19 @@ async def context_pack(
             include_related=request.include_related,
             related_limit=request.related_limit,
         )
-        telemetry_registry().record_memory_operation(
-            operation="context_pack",
-            status="ok",
-            duration_ms=elapsed_ms(started_at),
-            result_count=response.total_items,
-        )
+        if telemetry is not None:
+            telemetry.set_payload(
+                response.model_dump(mode="json"),
+                layer=request.layer.value,
+                result_items=response.total_items,
+            )
+            telemetry.transition("response")
         return response
 
     except (ProjectAccessDeniedError, ProjectAuthorizationError) as exc:
-        telemetry_registry().record_memory_operation(
-            operation="context_pack",
-            status="error",
-            duration_ms=elapsed_ms(started_at),
-        )
+        if telemetry is not None:
+            telemetry.record_outcome("error")
+            telemetry.transition("audit", status="error")
         await log_denied_render_audit(
             action="memory.context_pack.deny",
             user_id=ctx.user_id,
@@ -628,27 +635,20 @@ async def context_pack(
             route_action="context_pack",
             reason=exc,
         )
+        if telemetry is not None:
+            telemetry.transition("response")
         raise
-    except HTTPException:
-        telemetry_registry().record_memory_operation(
-            operation="context_pack",
-            status="error",
-            duration_ms=elapsed_ms(started_at),
-        )
+    except HTTPException as exc:
+        if telemetry is not None:
+            telemetry.begin_response(status=classify_context_exception(exc))
         raise
     except ValueError as e:
-        telemetry_registry().record_memory_operation(
-            operation="context_pack",
-            status="error",
-            duration_ms=elapsed_ms(started_at),
-        )
+        if telemetry is not None:
+            telemetry.begin_response(status="error")
         raise HTTPException(status_code=400, detail=str(e)) from e
     except Exception as e:
-        telemetry_registry().record_memory_operation(
-            operation="context_pack",
-            status="error",
-            duration_ms=elapsed_ms(started_at),
-        )
+        if telemetry is not None:
+            telemetry.begin_response(status=classify_context_exception(e))
         log.exception("context_pack_failed", goal=request.goal, error=str(e))
         raise HTTPException(
             status_code=500,

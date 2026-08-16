@@ -11,6 +11,7 @@ from sibyl_cli import capture_support, memory_views
 from sibyl_cli.client import SibylClientError, get_client
 from sibyl_cli.common import console, error, handle_client_error, print_json, run_async
 from sibyl_cli.config_store import resolve_effective_context, resolve_project_from_cwd
+from sibyl_cli.diagnostics import diagnostic_stage, diagnostics_command
 from sibyl_cli.project_scope import resolve_recall_project
 from sibyl_core.models.context import ContextIntent
 
@@ -28,6 +29,7 @@ def normalize_context_intent(value: str) -> str:
     raise typer.BadParameter(f"{value!r} is not one of: {choices}")
 
 
+@diagnostics_command("brief")
 def brief_context(
     goal: str = typer.Argument(..., help="Subagent goal or task"),
     intent: str = typer.Option(
@@ -46,6 +48,11 @@ def brief_context(
         max=32_000,
         help="Token budget for the rendered brief",
     ),
+    diagnostics: bool = typer.Option(
+        False,
+        "--diagnostics",
+        help="Write schema-versioned timing diagnostics to stderr",
+    ),
 ) -> None:
     """One-shot lean context brief for injecting into a subagent prompt.
 
@@ -53,12 +60,13 @@ def brief_context(
     expansion, no JSON envelope. Pipe or paste straight into a worker
     agent's prompt.
     """
-    effective_project = resolve_recall_project(
-        project,
-        all_projects,
-        resolve_linked=resolve_project_from_cwd,
-        resolve_context=resolve_effective_context,
-    )
+    with diagnostic_stage("local_resolution", "project_scope"):
+        effective_project = resolve_recall_project(
+            project,
+            all_projects,
+            resolve_linked=resolve_project_from_cwd,
+            resolve_context=resolve_effective_context,
+        )
 
     @run_async
     async def run_brief() -> None:
@@ -74,13 +82,16 @@ def brief_context(
                     related_limit=0,
                     markdown_token_budget=budget,
                 )
-            sys.stdout.write((pack.get("markdown") or "") + "\n")
+            with diagnostic_stage("render", "markdown"):
+                sys.stdout.write((pack.get("markdown") or "") + "\n")
         except SibylClientError as e:
-            handle_client_error(e)
+            with diagnostic_stage("render", "error"):
+                handle_client_error(e)
 
     run_brief()
 
 
+@diagnostics_command("context")
 def recall_context(
     goal: str = typer.Argument(..., help="Agent goal or user task"),
     intent: str = typer.Option(
@@ -151,14 +162,20 @@ def recall_context(
         "--as-of",
         help="Filter raw memory by validity timestamp",
     ),
+    diagnostics: bool = typer.Option(
+        False,
+        "--diagnostics",
+        help="Write schema-versioned timing diagnostics to stderr",
+    ),
 ) -> None:
     """Recall a compact working context pack for an agent."""
-    effective_project = resolve_recall_project(
-        project,
-        all_projects,
-        resolve_linked=resolve_project_from_cwd,
-        resolve_context=resolve_effective_context,
-    )
+    with diagnostic_stage("local_resolution", "project_scope"):
+        effective_project = resolve_recall_project(
+            project,
+            all_projects,
+            resolve_linked=resolve_project_from_cwd,
+            resolve_context=resolve_effective_context,
+        )
 
     @run_async
     async def run_recall() -> None:
@@ -192,12 +209,14 @@ def recall_context(
                         **recall_kwargs,
                     )
                     if json_output:
-                        print_json(data)
+                        with diagnostic_stage("render", "json"):
+                            print_json(data)
                         return
-                    memories = data.get("memories", [])
-                    memory_views.print_raw_memory_results(
-                        memories if isinstance(memories, list) else []
-                    )
+                    with diagnostic_stage("render", "raw_memory"):
+                        memories = data.get("memories", [])
+                        memory_views.print_raw_memory_results(
+                            memories if isinstance(memories, list) else []
+                        )
                     return
 
                 pack = await client.context_pack(
@@ -215,10 +234,13 @@ def recall_context(
                 )
 
             if json_output:
-                print_json(pack)
+                with diagnostic_stage("render", "json"):
+                    print_json(pack)
                 return
-            console.print(pack.get("markdown") or "", markup=False, soft_wrap=True)
+            with diagnostic_stage("render", "markdown"):
+                console.print(pack.get("markdown") or "", markup=False, soft_wrap=True)
         except SibylClientError as e:
-            handle_client_error(e)
+            with diagnostic_stage("render", "error"):
+                handle_client_error(e)
 
     run_recall()

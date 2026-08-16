@@ -12,7 +12,41 @@ from sibyl_cli.auth_store import (
     read_server_credentials,
     set_tokens,
 )
-from sibyl_cli.client_transport import _is_refresh_revoked
+from sibyl_cli.client_transport import (
+    ErrorPayload,
+    SibylClientError,
+    _is_refresh_revoked,
+    _parse_error_payload,
+    _response_request_id,
+)
+from sibyl_cli.diagnostics import (
+    DiagnosticCall,
+    begin_remote_call,
+    classify_exception,
+    finish_remote_call,
+)
+
+
+def _finish_auth_error(
+    call: DiagnosticCall | None,
+    response: httpx.Response,
+    message: str,
+    *,
+    category: str = "api",
+) -> None:
+    try:
+        payload = _parse_error_payload(response.json())
+    except Exception:
+        payload = ErrorPayload(message=response.text)
+    finish_remote_call(
+        call,
+        outcome="timeout" if response.status_code in {408, 504} else "error",
+        request_id=_response_request_id(response, payload),
+        error=SibylClientError(message, status_code=response.status_code),
+        error_category=category,
+        api_error_code=payload.error,
+        http_status=response.status_code,
+    )
 
 
 class ClientAuthMixin:
@@ -32,41 +66,83 @@ class ClientAuthMixin:
         if not target_org_slug or target_org_slug == "default":
             return False, "Silent local re-login requires an organization-scoped context."
 
+        diagnostic_call = None
+        response = None
         try:
             async with httpx.AsyncClient(
                 base_url=self.base_url,
                 timeout=self.timeout,
                 verify=not self.insecure,
             ) as client:
+                diagnostic_call = begin_remote_call("auth_local_login")
                 response = await client.post(
                     "/auth/local/login",
                     json={"email": email, "password": password},
                 )
                 if response.status_code != 200:
-                    return False, f"Local login returned HTTP {response.status_code}."
+                    message = f"Local login returned HTTP {response.status_code}."
+                    _finish_auth_error(diagnostic_call, response, message)
+                    return False, message
                 data = response.json()
                 personal_access_token = str(data.get("access_token") or "").strip()
                 if not personal_access_token:
-                    return False, "Local login response did not include an access token."
+                    message = "Local login response did not include an access token."
+                    _finish_auth_error(diagnostic_call, response, message, category="response")
+                    return False, message
+                finish_remote_call(
+                    diagnostic_call,
+                    outcome="ok",
+                    request_id=_response_request_id(response),
+                    http_status=response.status_code,
+                )
+                diagnostic_call = begin_remote_call("auth_org_switch")
+                response = None
                 response = await client.post(
                     f"/orgs/{quote(target_org_slug, safe='')}/switch",
                     headers={"Authorization": f"Bearer {personal_access_token}"},
                 )
                 if response.status_code != 200:
-                    return False, f"Organization switch returned HTTP {response.status_code}."
+                    message = f"Organization switch returned HTTP {response.status_code}."
+                    _finish_auth_error(diagnostic_call, response, message)
+                    return False, message
                 data = response.json()
-        except Exception as exc:
+        except BaseException as exc:
+            finish_remote_call(
+                diagnostic_call,
+                outcome=classify_exception(exc),
+                request_id=_response_request_id(response) if response is not None else None,
+                error=exc,
+                error_category=(
+                    "timeout"
+                    if isinstance(exc, httpx.TimeoutException)
+                    else "connection"
+                    if isinstance(exc, httpx.RequestError)
+                    else "response"
+                ),
+            )
+            if not isinstance(exc, Exception):
+                raise
             return False, f"Local login failed: {exc}"
 
         new_access_token = str(data.get("access_token") or "").strip()
         if not new_access_token:
-            return False, "Organization switch response did not include an access token."
+            message = "Organization switch response did not include an access token."
+            _finish_auth_error(diagnostic_call, response, message, category="response")
+            return False, message
         organization = data.get("organization")
         switched_slug = (
             str(organization.get("slug") or "").strip() if isinstance(organization, dict) else ""
         )
         if switched_slug != target_org_slug:
-            return False, "Organization switch response did not match the selected context."
+            message = "Organization switch response did not match the selected context."
+            _finish_auth_error(diagnostic_call, response, message, category="response")
+            return False, message
+        finish_remote_call(
+            diagnostic_call,
+            outcome="ok",
+            request_id=_response_request_id(response),
+            http_status=response.status_code,
+        )
 
         set_tokens(
             self.base_url,
@@ -92,6 +168,8 @@ class ClientAuthMixin:
         if not self._uses_stored_auth:
             return False, "Automatic renewal is only available for stored CLI login tokens."
 
+        diagnostic_call = None
+        response = None
         try:
             with auth_file_lock():
                 creds = read_server_credentials(
@@ -132,6 +210,7 @@ class ClientAuthMixin:
                     timeout=self.timeout,
                     verify=not self.insecure,
                 ) as client:
+                    diagnostic_call = begin_remote_call("auth_refresh")
                     response = await client.post(
                         "/auth/refresh",
                         json={"refresh_token": refresh_token},
@@ -145,6 +224,7 @@ class ClientAuthMixin:
                         detail_text = str(detail).strip() if detail is not None else ""
                         if not detail_text:
                             detail_text = f"Refresh request returned HTTP {response.status_code}."
+                        _finish_auth_error(diagnostic_call, response, detail_text)
                         if _is_refresh_revoked(detail_text):
                             relogged, relogin_failure = await self._silent_local_relogin(creds)
                             if relogged:
@@ -161,7 +241,15 @@ class ClientAuthMixin:
                     expires_in = data.get("expires_in")
 
                     if not new_access_token:
-                        return False, "Refresh response did not include a new access token."
+                        message = "Refresh response did not include a new access token."
+                        _finish_auth_error(diagnostic_call, response, message, category="response")
+                        return False, message
+                    finish_remote_call(
+                        diagnostic_call,
+                        outcome="ok",
+                        request_id=_response_request_id(response),
+                        http_status=response.status_code,
+                    )
 
                     set_tokens(
                         self.base_url,
@@ -181,7 +269,22 @@ class ClientAuthMixin:
 
                     return True, None
 
-        except Exception as exc:
+        except BaseException as exc:
+            finish_remote_call(
+                diagnostic_call,
+                outcome=classify_exception(exc),
+                request_id=_response_request_id(response) if response is not None else None,
+                error=exc,
+                error_category=(
+                    "timeout"
+                    if isinstance(exc, httpx.TimeoutException)
+                    else "connection"
+                    if isinstance(exc, httpx.RequestError)
+                    else "response"
+                ),
+            )
+            if not isinstance(exc, Exception):
+                raise
             return False, f"Refresh request failed: {exc}"
 
     async def list_api_keys(self) -> dict[str, Any]:

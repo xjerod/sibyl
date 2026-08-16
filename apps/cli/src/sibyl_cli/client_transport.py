@@ -17,6 +17,12 @@ from sibyl_cli.auth_store import (
     normalize_api_url,
     read_server_credentials,
 )
+from sibyl_cli.diagnostics import (
+    begin_remote_call,
+    classify_exception,
+    finish_remote_call,
+    remote_operation,
+)
 from sibyl_cli.pending_identity import (
     normalize_replay_identity,
     pending_identity_matches,
@@ -208,6 +214,13 @@ def _parse_error_payload(data: object) -> ErrorPayload:
             return ErrorPayload(message=_format_error_detail(detail))
 
     return ErrorPayload(message=_format_error_detail(data))
+
+
+def _response_request_id(
+    response: httpx.Response, payload: ErrorPayload | None = None
+) -> str | None:
+    headers = getattr(response, "headers", {})
+    return headers.get("X-Request-ID") or (payload.request_id if payload else None)
 
 
 def _format_error_detail(detail: object) -> str:
@@ -760,6 +773,7 @@ class ClientTransportMixin:
                 raise exc
 
         client = await self._get_client()
+        diagnostic_call = begin_remote_call(remote_operation(method, path))
 
         try:
             headers = {"Idempotency-Key": idempotency_key} if idempotency_key else {}
@@ -776,6 +790,24 @@ class ClientTransportMixin:
 
             # Handle 401 - try to refresh token and retry once
             if response.status_code == 401 and _retry_on_401:
+                try:
+                    unauthorized_payload = _parse_error_payload(response.json())
+                except Exception:
+                    unauthorized_payload = ErrorPayload(message=response.text)
+                unauthorized_error = SibylClientError(
+                    unauthorized_payload.message,
+                    status_code=401,
+                    error_code=unauthorized_payload.error,
+                )
+                finish_remote_call(
+                    diagnostic_call,
+                    outcome="error",
+                    request_id=_response_request_id(response, unauthorized_payload),
+                    error=unauthorized_error,
+                    error_category="api",
+                    api_error_code=unauthorized_payload.error,
+                    http_status=401,
+                )
                 refreshed, refresh_failure = await self._refresh_token()
                 if refreshed:
                     return await self._request(
@@ -821,6 +853,15 @@ class ClientTransportMixin:
                     remediation=payload.remediation,
                     details=payload.details,
                 )
+                finish_remote_call(
+                    diagnostic_call,
+                    outcome="timeout" if response.status_code in {408, 504} else "error",
+                    request_id=_response_request_id(response, payload),
+                    error=exc,
+                    error_category="api",
+                    api_error_code=payload.error,
+                    http_status=response.status_code,
+                )
                 if (
                     pending_write_id is not None
                     and method.upper() == "DELETE"
@@ -857,6 +898,12 @@ class ClientTransportMixin:
 
             # Return empty dict for 204 No Content
             if response.status_code == 204:
+                finish_remote_call(
+                    diagnostic_call,
+                    outcome="ok",
+                    request_id=_response_request_id(response),
+                    http_status=204,
+                )
                 _resolve_pending_write(pending_write_id, applied_outcome)
                 if _replay_pending and (pending_write_id is None or pending_write_created):
                     await self._maybe_replay_pending_writes()
@@ -865,6 +912,14 @@ class ClientTransportMixin:
             try:
                 data = response.json()
             except ValueError as cause:
+                finish_remote_call(
+                    diagnostic_call,
+                    outcome="error",
+                    request_id=_response_request_id(response),
+                    error=cause,
+                    error_category="response",
+                    http_status=response.status_code,
+                )
                 exc = SibylClientError(
                     "Server response could not be decoded; the write outcome is unconfirmed.",
                     status_code=502,
@@ -872,12 +927,24 @@ class ClientTransportMixin:
                 )
                 self._record_pending_failure(pending_write_id, exc)
                 raise exc from cause
+            finish_remote_call(
+                diagnostic_call,
+                outcome="ok",
+                request_id=_response_request_id(response),
+                http_status=response.status_code,
+            )
             _resolve_pending_write(pending_write_id, applied_outcome)
             if _replay_pending and (pending_write_id is None or pending_write_created):
                 await self._maybe_replay_pending_writes()
             return data
 
         except httpx.ConnectError as e:
+            finish_remote_call(
+                diagnostic_call,
+                outcome="error",
+                error=e,
+                error_category="connection",
+            )
             exc = SibylClientError(
                 f"Cannot connect to Sibyl API at {self.base_url}. Is the server running?",
                 detail=str(e),
@@ -885,6 +952,12 @@ class ClientTransportMixin:
             self._record_pending_failure(pending_write_id, exc)
             raise exc from e
         except httpx.TimeoutException as e:
+            finish_remote_call(
+                diagnostic_call,
+                outcome="timeout",
+                error=e,
+                error_category="timeout",
+            )
             exc = SibylClientError(
                 f"Request timed out after {self.timeout}s",
                 detail=str(e),
@@ -892,12 +965,25 @@ class ClientTransportMixin:
             self._record_pending_failure(pending_write_id, exc)
             raise exc from e
         except httpx.RequestError as e:
+            finish_remote_call(
+                diagnostic_call,
+                outcome="error",
+                error=e,
+                error_category="connection",
+            )
             exc = SibylClientError(
                 "Connection interrupted; the write outcome is unconfirmed.",
                 error_code="response_unconfirmed",
             )
             self._record_pending_failure(pending_write_id, exc)
             raise exc from e
+        except BaseException as exc:
+            finish_remote_call(
+                diagnostic_call,
+                outcome=classify_exception(exc),
+                error=exc,
+            )
+            raise
 
     async def get(
         self,

@@ -46,6 +46,12 @@ from sibyl_cli.config_store import (
     update_context,
 )
 from sibyl_cli.context_quick import quick_context_payload, render_quick_context
+from sibyl_cli.diagnostics import (
+    begin_diagnostic_stage,
+    diagnostic_stage,
+    diagnostics_command,
+    finish_diagnostic_stage,
+)
 from sibyl_cli.link_paths import resolve_link_target, resolve_unlink_target
 from sibyl_cli.project_refs import (
     PROJECT_RELINK_HINT,
@@ -64,6 +70,7 @@ app = typer.Typer(
 
 
 @app.callback()
+@diagnostics_command(lambda arguments: "context.quick" if arguments.get("quick") else "context")
 def callback(
     ctx: typer.Context,
     json_out: Annotated[
@@ -77,25 +84,37 @@ def callback(
             help="Show local server/org/project/auth status only; use full context for project detail",
         ),
     ] = False,
+    diagnostics: Annotated[
+        bool,
+        typer.Option(
+            "--diagnostics",
+            help="Write schema-versioned timing diagnostics to stderr",
+        ),
+    ] = False,
 ) -> None:
     """Show current context when invoked without subcommand."""
     if ctx.invoked_subcommand is not None:
         return
 
     if quick:
-        render_quick_context(quick_context_payload(), json_out=json_out)
+        with diagnostic_stage("local_resolution", "quick_context"):
+            payload = quick_context_payload()
+        with diagnostic_stage("render", "json" if json_out else "table"):
+            render_quick_context(payload, json_out=json_out)
         return
 
     # No subcommand - show the effective context (override > directory pin > active)
-    active = resolve_effective_context()
-    pinned_context = resolve_context_from_cwd()
-    linked_project = resolve_project_from_cwd()
+    with diagnostic_stage("local_resolution", "context_resolution"):
+        active = resolve_effective_context()
+        pinned_context = resolve_context_from_cwd()
+        linked_project = resolve_project_from_cwd()
 
     # If no named context and no path mapping, show helpful message
     if not active and not linked_project:
-        error("No active context")
-        info("Link this directory: sibyl project link")
-        info("Or create a context: sibyl config context create local --use")
+        with diagnostic_stage("render", "error"):
+            error("No active context")
+            info("Link this directory: sibyl project link")
+            info("Or create a context: sibyl config context create local --use")
         raise typer.Exit(1)
 
     # If no named context but we have a path mapping, show that
@@ -134,17 +153,19 @@ def callback(
         project_data = _fetch_project()
 
     if json_out:
-        result = _context_to_dict(active)
-        result["active"] = True
-        result["pinned_by_directory"] = pinned_by_dir
-        if linked_project:
-            result["linked_project"] = linked_project
-        if project_data:
-            result["project_details"] = project_data
-        print_json(result)
+        with diagnostic_stage("render", "json"):
+            result = _context_to_dict(active)
+            result["active"] = True
+            result["pinned_by_directory"] = pinned_by_dir
+            if linked_project:
+                result["linked_project"] = linked_project
+            if project_data:
+                result["project_details"] = project_data
+            print_json(result)
         return
 
     # Table output
+    render_call = begin_diagnostic_stage("render", "table")
     console.print()
     console.print(
         f"  [{ELECTRIC_PURPLE}]Context:[/{ELECTRIC_PURPLE}] [bold]{escape(active.name)}[/bold]"
@@ -254,6 +275,7 @@ def callback(
                 )
 
     console.print()
+    finish_diagnostic_stage(render_call)
 
 
 def _org_label(org_slug: str | None) -> str:
@@ -328,18 +350,20 @@ def _show_path_context(project_id: str, json_out: bool) -> None:
     project_data = _fetch_project()
 
     if json_out:
-        result: dict[str, object] = {
-            "project_id": project_id,
-            "matched_path": matched_path,
-            "server_url": server_url,
-            "source": "path_mapping",
-        }
-        if project_data:
-            result["project_details"] = project_data
-        print_json(result)
+        with diagnostic_stage("render", "json"):
+            result: dict[str, object] = {
+                "project_id": project_id,
+                "matched_path": matched_path,
+                "server_url": server_url,
+                "source": "path_mapping",
+            }
+            if project_data:
+                result["project_details"] = project_data
+            print_json(result)
         return
 
     # Display
+    render_call = begin_diagnostic_stage("render", "table")
     console.print()
     project_name = project_data.get("name", project_id) if project_data else project_id
     console.print(
@@ -401,6 +425,7 @@ def _show_path_context(project_id: str, json_out: bool) -> None:
                 console.print(f"  {' · '.join(status_parts)}")
 
     console.print()
+    finish_diagnostic_stage(render_call)
 
 
 def _format_context_pack_preview(content: str, max_chars: int = CONTEXT_PACK_PREVIEW_CHARS) -> str:
@@ -415,6 +440,7 @@ def _format_context_pack_preview(content: str, max_chars: int = CONTEXT_PACK_PRE
 
 
 @app.command("pack")
+@diagnostics_command("context.pack")
 def pack_cmd(
     goal: Annotated[str, typer.Argument(help="Agent goal or user task")],
     intent: Annotated[
@@ -483,14 +509,22 @@ def pack_cmd(
             help="Size rendered markdown to roughly this many tokens",
         ),
     ] = None,
+    diagnostics: Annotated[
+        bool,
+        typer.Option(
+            "--diagnostics",
+            help="Write schema-versioned timing diagnostics to stderr",
+        ),
+    ] = False,
 ) -> None:
     """Compile a precise context pack for an agent."""
-    effective_project = resolve_recall_project(
-        project,
-        all_projects,
-        resolve_linked=resolve_project_from_cwd,
-        resolve_context=resolve_effective_context,
-    )
+    with diagnostic_stage("local_resolution", "project_scope"):
+        effective_project = resolve_recall_project(
+            project,
+            all_projects,
+            resolve_linked=resolve_project_from_cwd,
+            resolve_context=resolve_effective_context,
+        )
 
     @run_async
     async def _run() -> None:
@@ -510,16 +544,20 @@ def pack_cmd(
                     markdown_token_budget=budget,
                 )
         except SibylClientError as e:
-            handle_client_error(e)
+            with diagnostic_stage("render", "error"):
+                handle_client_error(e)
             raise typer.Exit(1) from e
 
         if json_out:
-            print_json(pack)
+            with diagnostic_stage("render", "json"):
+                print_json(pack)
             return
         if markdown:
-            console.print(pack.get("markdown") or "", markup=False, soft_wrap=True)
+            with diagnostic_stage("render", "markdown"):
+                console.print(pack.get("markdown") or "", markup=False, soft_wrap=True)
             return
 
+        render_call = begin_diagnostic_stage("render", "table")
         console.print()
         console.print(f"  [{ELECTRIC_PURPLE}]Context Pack[/{ELECTRIC_PURPLE}]")
         console.print(f"  [{NEON_CYAN}]Goal:[/{NEON_CYAN}] {escape(str(pack.get('goal', goal)))}")
@@ -537,6 +575,7 @@ def pack_cmd(
         sections = pack.get("sections", [])
         if not sections:
             info("No context found")
+            finish_diagnostic_stage(render_call)
             return
 
         for section in sections:
@@ -571,6 +610,7 @@ def pack_cmd(
 
         if hint := pack.get("usage_hint"):
             console.print(f"  [dim]{escape(str(hint))}[/dim]")
+        finish_diagnostic_stage(render_call)
 
     _run()
 

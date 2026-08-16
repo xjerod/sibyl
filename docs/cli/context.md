@@ -45,6 +45,7 @@ sibyl config context [options]
 | ------------------------ | ----- | ---------------------------------------------- |
 | `--json`                 | `-j`  | JSON output                                    |
 | `--quick` / `--validate` |       | Show local server/org/project/auth status only |
+| `--diagnostics`          |       | Write structured timing diagnostics to stderr  |
 
 ### Example
 
@@ -87,19 +88,20 @@ sibyl context <goal> [options]
 
 ### Options
 
-| Option      | Short | Default  | Description                                      |
-| ----------- | ----- | -------- | ------------------------------------------------ |
-| `--intent`  | `-i`  | `build`  | `build`, `plan`, `review`, `debug`, or `general` |
-| `--layer`   |       | `recall` | `wake`, `recall`, or `deep_search`               |
-| `--domain`  | `-d`  | (none)   | Domain/category to bias retrieval                |
-| `--project` | `-p`  | (auto)   | Project ID to scope context                      |
-| `--agent`   |       | (none)   | Agent diary identity to include                  |
-| `--all`     | `-a`  | false    | Read every accessible project, labelled as such  |
-| `--limit`   | `-l`  | 12       | Maximum context items (1-50)                     |
-| `--related` |       | on       | Include one-hop related graph context            |
-| `--audit`   |       | false    | Include full retrieval metadata                  |
-| `--budget`  |       | (none)   | Approximate Markdown token budget                |
-| `--json`    | `-j`  | false    | JSON output                                      |
+| Option          | Short | Default  | Description                                      |
+| --------------- | ----- | -------- | ------------------------------------------------ |
+| `--intent`      | `-i`  | `build`  | `build`, `plan`, `review`, `debug`, or `general` |
+| `--layer`       |       | `recall` | `wake`, `recall`, or `deep_search`               |
+| `--domain`      | `-d`  | (none)   | Domain/category to bias retrieval                |
+| `--project`     | `-p`  | (auto)   | Project ID to scope context                      |
+| `--agent`       |       | (none)   | Agent diary identity to include                  |
+| `--all`         | `-a`  | false    | Read every accessible project, labelled as such                      |
+| `--limit`       | `-l`  | 12       | Maximum context items (1-50)                     |
+| `--related`     |       | on       | Include one-hop related graph context            |
+| `--audit`       |       | false    | Include full retrieval metadata                  |
+| `--budget`      |       | (none)   | Approximate Markdown token budget                |
+| `--json`        | `-j`  | false    | JSON output                                      |
+| `--diagnostics` |       | false    | Write structured timing diagnostics to stderr    |
 
 ### Project scope
 
@@ -146,6 +148,55 @@ sibyl context "auth outage timeline" \
   --occurred-after 2026-07-01
 ```
 
+### Structured diagnostics
+
+Add `--diagnostics` to `sibyl context`, `sibyl config context --quick`, or
+`sibyl config context pack`. Normal stdout and the command exit code remain unchanged. One compact
+JSON document is written to stderr after the runtime command finishes:
+
+```json
+{
+  "schema_version": 1,
+  "command": "context",
+  "outcome": "ok",
+  "total_ms": 12.3456,
+  "request_ids": ["req_123"],
+  "stages": [
+    {
+      "stage": "local_resolution",
+      "operation": "project_scope",
+      "attempt": 1,
+      "outcome": "ok",
+      "duration_ms": 0.1234
+    },
+    {
+      "stage": "remote_call",
+      "operation": "context_pack",
+      "attempt": 1,
+      "outcome": "ok",
+      "duration_ms": 8.1234,
+      "request_id": "req_123"
+    },
+    { "stage": "render", "operation": "json", "attempt": 1, "outcome": "ok", "duration_ms": 0.2345 }
+  ]
+}
+```
+
+The `command` value is `context`, `context.quick`, or `context.pack` for the three command shapes
+above. The hidden `recall` and `search` aliases report the canonical `context` value.
+
+The stable `schema_version` is `1`. Stage kinds are `local_resolution`, `remote_call`, and `render`.
+Every physical HTTP attempt is a separate ordered `remote_call`, including authentication refresh
+and a retried request. Silent local re-login records `auth_local_login` and `auth_org_switch`
+separately. Failed stages include a bounded error object with the available category,
+exception type, message, API error code, and HTTP status. `request_ids` preserves the unique IDs
+observed across successful and failed attempts.
+
+A recovered or intentionally ignored remote failure remains visible as a failed stage while the
+top-level outcome stays `ok` when the command exits successfully. Diagnostics are generated locally
+and are never uploaded to Sibyl. Because error messages and request IDs may be operationally
+sensitive, review the stderr document before sharing it.
+
 ---
 
 ## config context pack
@@ -182,6 +233,7 @@ sibyl config context pack <goal> [options]
 | `--audit`         |       | false    | Include full retrieval metadata                                              |
 | `--budget`        |       | (none)   | Approximate Markdown token budget                                            |
 | `--json`          | `-j`  | false    | JSON output                                                                  |
+| `--diagnostics`   |       | false    | Write structured timing diagnostics to stderr                                |
 
 ### Example
 

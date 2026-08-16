@@ -19,6 +19,7 @@ from starlette.routing import Mount, Route, get_route_path
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from sibyl.config import settings
+from sibyl.context_telemetry import ContextTelemetryMiddleware
 from sibyl.runtime_services import RuntimeServices
 from sibyl_core.observability import telemetry_registry
 
@@ -185,12 +186,15 @@ def create_combined_app(host: str | None = None, port: int | None = None) -> Sta
     port = port or settings.server_port
 
     # Create FastAPI app for REST endpoints
-    api_app = create_api_app()
+    api_app = ContextTelemetryMiddleware(create_api_app(), surface="rest")
 
     # Create MCP server
     mcp = create_mcp_server()
 
-    mcp_app = mcp_http_app(mcp, host, port)
+    mcp_app = ContextTelemetryMiddleware(
+        mcp_http_app(mcp, host, port),
+        surface="mcp",
+    )
 
     @asynccontextmanager
     async def lifespan(_app: Starlette) -> "AsyncGenerator[None]":

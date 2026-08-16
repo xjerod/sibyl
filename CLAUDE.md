@@ -225,6 +225,9 @@ from sibyl.cli.common import ELECTRIC_PURPLE
 - Run from workspace root unless working on isolated package
 - `uv sync` at root syncs all Python deps
 - Raw `pnpm`/`uv` commands bypass moon's caching and dependency graph
+- **Clear `SIBYL_API_URL` for CLI tests** — an exported server URL bypasses the
+  uninitialized-context guard and can make isolation tests contact the live API. Use
+  `SIBYL_API_URL= moon run cli:check`.
 
 ---
 
