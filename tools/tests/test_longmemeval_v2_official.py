@@ -163,6 +163,7 @@ def _local_git_checkout(tmp_path: Path) -> tuple[Path, str, str]:
     assert git is not None
     commands = [
         [git, "init", "-b", "main"],
+        [git, "config", "--local", "commit.gpgsign", "false"],
         [git, "config", "user.email", "eval@example.test"],
         [git, "config", "user.name", "Eval Test"],
         [git, "remote", "add", "origin", "git@github.com:hyperb1iss/sibyl.git"],
@@ -8749,6 +8750,9 @@ def _write_official_repo(root: Path) -> Path:
         "def main():\n    return None\n", encoding="utf-8"
     )
     subprocess.run([git, "init"], cwd=root, check=True, capture_output=True)  # noqa: S603
+    subprocess.run(  # noqa: S603
+        [git, "config", "--local", "commit.gpgsign", "false"], cwd=root, check=True
+    )
     subprocess.run([git, "config", "user.email", "test@example.test"], cwd=root, check=True)  # noqa: S603
     subprocess.run([git, "config", "user.name", "Test"], cwd=root, check=True)  # noqa: S603
     subprocess.run([git, "add", "evaluation/harness.py"], cwd=root, check=True)  # noqa: S603

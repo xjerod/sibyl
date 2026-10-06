@@ -44,6 +44,7 @@ def _local_checkout(tmp_path: Path) -> tuple[Path, str, str]:
     assert git is not None
     commands = [
         [git, "init", "-b", "main"],
+        [git, "config", "--local", "commit.gpgsign", "false"],
         [git, "config", "user.email", "eval@example.test"],
         [git, "config", "user.name", "Eval Test"],
         [git, "remote", "add", "origin", "git@github.com:hyperb1iss/sibyl.git"],

@@ -54,6 +54,9 @@ def register_memory(memory_cls: type[Memory]) -> type[Memory]:
     (evaluation / "harness.py").write_text("def main():\n    return None\n", encoding="utf-8")
     subprocess.run([git, "init", "-q"], cwd=root, check=True)  # noqa: S603
     subprocess.run(  # noqa: S603
+        [git, "config", "--local", "commit.gpgsign", "false"], cwd=root, check=True
+    )
+    subprocess.run(  # noqa: S603
         [git, "config", "user.email", "test@example.test"], cwd=root, check=True
     )
     subprocess.run(  # noqa: S603

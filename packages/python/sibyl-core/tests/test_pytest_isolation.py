@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import shutil
+from io import StringIO
 from pathlib import Path
 from typing import cast
 
 import pytest
+from rich.console import Console
 
 from sibyl_core import pytest_isolation
 
@@ -55,6 +57,26 @@ def test_explicit_basetemp_remains_caller_owned(tmp_path: Path) -> None:
     pytest_isolation.pytest_configure(pytest_config)
 
     assert config.option.basetemp == caller_basetemp
+
+
+@pytest.mark.parametrize("force_color", ["0", "1", "3"])
+def test_captured_console_ignores_inherited_terminal_colors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, force_color: str
+) -> None:
+    monkeypatch.setenv("FORCE_COLOR", force_color)
+    monkeypatch.setenv("TTY_COMPATIBLE", "1")
+    pytest_config, _ = _pytest_config(tmp_path / "caller-owned")
+
+    pytest_isolation.pytest_configure(pytest_config)
+
+    output = StringIO()
+    console = Console(file=output)
+    console.print("Graph: 7 vectors queued")
+    console.print_json(data={"success": True})
+
+    assert "Graph: 7 vectors queued" in output.getvalue()
+    assert '"success": true' in output.getvalue()
+    assert "\x1b" not in output.getvalue()
 
 
 @pytest.mark.parametrize(

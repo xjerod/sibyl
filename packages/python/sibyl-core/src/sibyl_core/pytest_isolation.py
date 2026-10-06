@@ -1,4 +1,4 @@
-"""Give concurrent Moon pytest processes independent temporary roots."""
+"""Isolate pytest temporary roots and captured terminal output."""
 
 from __future__ import annotations
 
@@ -35,7 +35,9 @@ def _cleanup_created_basetemps() -> None:
 
 
 def pytest_configure(config: pytest.Config) -> None:
-    """Select an isolated root unless the caller already chose one."""
+    """Select isolated temporary storage and plain captured output."""
+    # Moon's FORCE_COLOR must not style captured CLI output.
+    os.environ["TTY_COMPATIBLE"] = "0"
     if config.option.basetemp is None:
         config.option.basetemp = _new_basetemp(os.getenv("MOON_TARGET"))
 
