@@ -140,7 +140,7 @@ def _option_takes_value(command: Any, token: str) -> bool | None:
 
 def _is_recall_verb(command: Any) -> bool:
     callback = getattr(command, "callback", None)
-    return callback is not None and inspect.unwrap(callback) is recall.recall_context
+    return callback is not None and inspect.unwrap(callback) is inspect.unwrap(recall.recall_context)
 
 
 @dataclass(frozen=True)

@@ -277,14 +277,14 @@ Captured surfaces:
 
 The MCP transport and both context-pack surfaces expose these Prometheus families:
 
-| Metric                            | Labels                                   | Meaning                                                                                                |
-| --------------------------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `sibyl_mcp_tool_calls_total`      | `tool`, `status`                         | Completed authenticated MCP tool calls                                                                 |
-| `sibyl_mcp_tool_duration_ms`      | `tool`, `status`, `quantile`             | Full transport duration from request receipt through the final response body                           |
-| `sibyl_mcp_tool_in_flight`        | `tool`                                   | Authenticated SDK tool calls that have not finished their transport response                            |
-| `sibyl_context_stage_duration_ms` | `surface`, `stage`, `status`, `quantile` | Context time split across authorization, compilation, rendering, audit, and response delivery          |
-| `sibyl_context_payload_bytes`     | `surface`, `layer`, `quantile`           | Compact UTF-8 size of successfully delivered logical context payloads                                  |
-| `sibyl_context_result_items`      | `surface`, `layer`, `quantile`           | Item count in successfully delivered context payloads                                                  |
+| Metric                            | Labels                                   | Meaning                                                                                       |
+| --------------------------------- | ---------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `sibyl_mcp_tool_calls_total`      | `tool`, `status`                         | Completed authenticated MCP tool calls                                                        |
+| `sibyl_mcp_tool_duration_ms`      | `tool`, `status`, `quantile`             | Full transport duration from request receipt through the final response body                  |
+| `sibyl_mcp_tool_in_flight`        | `tool`                                   | Authenticated SDK tool calls that have not finished their transport response                  |
+| `sibyl_context_stage_duration_ms` | `surface`, `stage`, `status`, `quantile` | Context time split across authorization, compilation, rendering, audit, and response delivery |
+| `sibyl_context_payload_bytes`     | `surface`, `layer`, `quantile`           | Compact UTF-8 size of successfully delivered logical context payloads                         |
+| `sibyl_context_result_items`      | `surface`, `layer`, `quantile`           | Item count in successfully delivered context payloads                                         |
 
 Each latency, size, and item summary also exports `_count` and `_sum`. Label values are fixed:
 

@@ -95,7 +95,7 @@ sibyl context <goal> [options]
 | `--domain`      | `-d`  | (none)   | Domain/category to bias retrieval                |
 | `--project`     | `-p`  | (auto)   | Project ID to scope context                      |
 | `--agent`       |       | (none)   | Agent diary identity to include                  |
-| `--all`         | `-a`  | false    | Read every accessible project, labelled as such                      |
+| `--all`         | `-a`  | false    | Read every accessible project, labelled as such  |
 | `--limit`       | `-l`  | 12       | Maximum context items (1-50)                     |
 | `--related`     |       | on       | Include one-hop related graph context            |
 | `--audit`       |       | false    | Include full retrieval metadata                  |
@@ -188,9 +188,9 @@ above. The hidden `recall` and `search` aliases report the canonical `context` v
 The stable `schema_version` is `1`. Stage kinds are `local_resolution`, `remote_call`, and `render`.
 Every physical HTTP attempt is a separate ordered `remote_call`, including authentication refresh
 and a retried request. Silent local re-login records `auth_local_login` and `auth_org_switch`
-separately. Failed stages include a bounded error object with the available category,
-exception type, message, API error code, and HTTP status. `request_ids` preserves the unique IDs
-observed across successful and failed attempts.
+separately. Failed stages include a bounded error object with the available category, exception
+type, message, API error code, and HTTP status. `request_ids` preserves the unique IDs observed
+across successful and failed attempts.
 
 A recovered or intentionally ignored remote failure remains visible as a failed stage while the
 top-level outcome stays `ok` when the command exits successfully. Diagnostics are generated locally
