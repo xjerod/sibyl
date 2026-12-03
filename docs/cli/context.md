@@ -183,7 +183,7 @@ JSON document is written to stderr after the runtime command finishes:
 ```
 
 The `command` value is `context`, `context.quick`, or `context.pack` for the three command shapes
-above. The hidden `recall` and `search` aliases report the canonical `context` value.
+above.
 
 The stable `schema_version` is `1`. Stage kinds are `local_resolution`, `remote_call`, and `render`.
 Every physical HTTP attempt is a separate ordered `remote_call`, including authentication refresh

@@ -7,7 +7,7 @@ import inspect
 import json
 import sys
 import time
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -124,7 +124,7 @@ def current_diagnostics() -> DiagnosticsRecorder | None:
 
 
 @contextmanager
-def diagnostics_session(command: str, *, enabled: bool) -> Iterator[DiagnosticsRecorder | None]:
+def diagnostics_session(command: str, *, enabled: bool) -> Generator[DiagnosticsRecorder | None]:
     if not enabled:
         yield None
         return
@@ -171,7 +171,7 @@ def diagnostics_command(
 
 
 @contextmanager
-def diagnostic_stage(stage: str, operation: str) -> Iterator[None]:
+def diagnostic_stage(stage: str, operation: str) -> Generator[None]:
     recorder = current_diagnostics()
     if recorder is None:
         yield

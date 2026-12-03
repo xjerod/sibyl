@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -222,7 +222,7 @@ def current_context_telemetry() -> ContextRequestTelemetry | None:
 @contextmanager
 def bind_context_telemetry(
     telemetry: ContextRequestTelemetry | None,
-) -> Iterator[ContextRequestTelemetry | None]:
+) -> Generator[ContextRequestTelemetry | None]:
     token = _current_telemetry.set(telemetry)
     try:
         yield telemetry

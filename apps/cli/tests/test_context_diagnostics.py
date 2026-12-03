@@ -116,13 +116,11 @@ def test_context_quick_diagnostics_remain_local(
     [
         (["brief", "ship", "--diagnostics"], "brief", "markdown"),
         (["context", "ship", "--diagnostics"], "context", "markdown"),
-        (["recall", "ship", "--diagnostics"], "context", "markdown"),
-        (["search", "ship", "--diagnostics"], "context", "markdown"),
     ],
 )
 @patch("sibyl_cli.recall.resolve_project_from_cwd", return_value="project_123")
 @patch("sibyl_cli.recall.get_client")
-def test_brief_context_and_aliases_emit_expected_diagnostics(
+def test_brief_and_context_emit_expected_diagnostics(
     mock_get_client: MagicMock,
     _mock_resolve_project: MagicMock,
     args: list[str],
@@ -156,7 +154,7 @@ def test_raw_recall_diagnostics_use_distinct_operation(
     client.recall_raw_memory = recall_raw_memory
     mock_get_client.return_value = _FakeClientContext(client)
 
-    result = CliRunner().invoke(app, ["recall", "ship", "--raw", "--diagnostics"])
+    result = CliRunner().invoke(app, ["context", "ship", "--raw", "--diagnostics"])
 
     assert result.exit_code == 0
     payload = _diagnostic_payload(result.stderr)
